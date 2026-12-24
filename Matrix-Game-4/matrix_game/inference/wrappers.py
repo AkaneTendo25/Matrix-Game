@@ -182,7 +182,8 @@ def frame_seq_length_of(generator, latent_h: int, latent_w: int) -> int:
 
 
 class WanTextEncoder(torch.nn.Module):
-    def __init__(self, t5_checkpoint_path: Optional[str] = None, tokenizer_path: Optional[str] = None) -> None:
+    def __init__(self, t5_checkpoint_path: Optional[str] = None, tokenizer_path: Optional[str] = None, *,
+                 low_memory=False) -> None:
         super().__init__()
         # 路径做成配置项（原来写死 wan_models/Wan2.1-T2V-1.3B/）。Wan2.1 与 Wan2.2-5B 是同一个 umT5-XXL。
         t5_checkpoint_path = t5_checkpoint_path or DEFAULT_T5_CHECKPOINT
@@ -192,12 +193,15 @@ class WanTextEncoder(torch.nn.Module):
             encoder_only=True,
             return_tokenizer=False,
             dtype=torch.float32,
-            device=torch.device('cpu')
+            device=torch.device('meta' if low_memory else 'cpu')
         ).eval().requires_grad_(False)
-        self.text_encoder.load_state_dict(
-            torch.load(t5_checkpoint_path,
-                       map_location='cpu', weights_only=True)
-        )
+        try:
+            state = torch.load(t5_checkpoint_path, map_location='cpu', weights_only=True, mmap=low_memory)
+        except RuntimeError as exc:
+            if not low_memory or "mmap" not in str(exc):
+                raise
+            state = torch.load(t5_checkpoint_path, map_location='cpu', weights_only=True)
+        self.text_encoder.load_state_dict(state, assign=low_memory)
 
         self.tokenizer = HuggingfaceTokenizer(
             name=tokenizer_path, seq_len=512, clean='whitespace')

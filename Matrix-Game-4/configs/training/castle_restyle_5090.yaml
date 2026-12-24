@@ -1,0 +1,10 @@
+scene: castle
+preset: quality
+sink_mode: kv_only
+sink_rope_mode: fixed
+mode: distilled_steps
+precision: bf16
+steps: 1000
+warmup: 50
+cache: cache/castle
+output: runs/castle

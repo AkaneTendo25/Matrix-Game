@@ -15,7 +15,7 @@ except ModuleNotFoundError:
 
 try:
     import flash_attn
-    FLASH_ATTN_2_AVAILABLE = True
+    FLASH_ATTN_2_AVAILABLE = torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
 except ModuleNotFoundError:
     FLASH_ATTN_2_AVAILABLE = False
 

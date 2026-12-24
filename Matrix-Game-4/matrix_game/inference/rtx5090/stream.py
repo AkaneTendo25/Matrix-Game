@@ -25,12 +25,15 @@ TIMESTEP_SHIFT = 5.0
 WINDOW = 21                          # attention window in latent frames, sink included
 
 
-def load_transformer(checkpoint, *, sage: bool = False, device="cuda"):
+def load_transformer(checkpoint, *, sage: bool = False, device="cuda", lora_path=None, lora_scale=1.):
     """Load the DiT from a release checkpoint, quantize its block linears and wrap it in the runtime."""
     from .base_model import load_causal_wan
     from .fp8_linear import quantize_block_linears
 
     model = load_causal_wan(str(checkpoint), local_attn_size=21, sink_size=1, device=device, dtype=torch.bfloat16)
+    if lora_path:
+        from ..loader import apply_lora
+        apply_lora(model, lora_path, lora_scale)
     quantize_block_linears(model)
     if sage:
         return import_module("matrix_game.inference.rtx5090_sage.causal_model").SageCausalWanModel(model)

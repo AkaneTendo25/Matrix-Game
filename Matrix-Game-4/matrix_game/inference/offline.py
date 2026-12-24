@@ -29,6 +29,9 @@ def frame_blocks(reader):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     add_model_arguments(parser)
+    parser.add_argument("--dtype", default="auto", choices=("auto", "bf16", "bfloat16", "fp16", "float16", "fp32"))
+    parser.add_argument("--lora_path", type=Path)
+    parser.add_argument("--lora_scale", type=float, default=1.)
     parser.set_defaults(preset="quality")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path, help="Clean low-poly RGB video")
@@ -50,6 +53,12 @@ def main(argv=None):
         if scene not in SCENES or manifest.get("prompt") != SCENES[scene]["prompt"]:
             parser.error("Recording scene/prompt does not match release profiles")
         args.scene, args.input = scene, args.take / "reference.mkv"
+    if args.dit_runtime is None:
+        import torch
+        from .loader import resolve_dtype
+        if torch.cuda.is_available() and resolve_dtype(torch.device("cuda"), args.dtype) != torch.bfloat16:
+            args.dit_runtime = "native"
+            args.vae_graph = False
     try:
         resolve_model_arguments(args)
     except (ValueError, FileNotFoundError) as exc:

@@ -1,0 +1,10 @@
+scene: racing
+preset: realtime
+sink_mode: first_frame
+sink_rope_mode: future
+mode: distilled_steps
+precision: bf16
+steps: 1000
+warmup: 50
+cache: cache/racing
+output: runs/racing

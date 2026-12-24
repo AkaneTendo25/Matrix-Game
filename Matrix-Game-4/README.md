@@ -102,6 +102,41 @@ matrix-game verify --manifest releases/models.json \
 See [resource distributions](releases/README.md) for file sizes and upstream
 dependencies.
 
+## Training
+
+Install the training extra from `Matrix-Game-4` (Python 3.11–3.13; optional `bitsandbytes` for `adamw8bit`):
+
+```bash
+python -m pip install -e '.[training]'
+```
+
+Prepare a JSONL manifest (`control`, `target`, `sink`, `prompt` per line; paths relative to the manifest) with base weights in `resources/models/<scene>/model.safetensors`:
+
+```bash
+matrix-game-train cache-latents --manifest pairs.jsonl --output cache/castle --vae-backend wan --dtype auto
+matrix-game-train train-lora --config configs/training/castle_restyle_colab_16g.yaml --steps 100 --save-every 25
+matrix-game-train train-lora --config configs/training/castle_restyle_colab_16g.yaml --steps 100 --resume runs/castle_colab_16g/step-25
+matrix-game-train export-merged --checkpoint resources/models/castle/model.safetensors --lora runs/castle_colab_16g/step-100/lora.safetensors --output merged.safetensors
+```
+
+Render with a trained LoRA (pass `--sink-image` matching the styled training sink):
+
+```bash
+matrix-game render --scene castle --preset realtime --dtype auto --resources resources \
+  --input control.mp4 --sink-image sink_restyle.png \
+  --lora_path runs/castle_colab_16g/step-100/lora.safetensors --output outputs/restyle
+```
+
+| Target | Config (`configs/training/`) | Frozen weights | CPU blocks |
+| --- | --- | --- | --- |
+| 16 GB (T4) | `castle_restyle_colab_16g.yaml` / `racing_restyle_colab_16g.yaml` | ConvRot INT8 | 12 |
+| 24 GB (L4 / RTX 3090) | `castle_restyle_24g.yaml` | ConvRot INT8 | 4 |
+| 32+ GB (A100 / RTX 5090) | `castle_restyle_5090.yaml` / `racing_restyle_5090.yaml` | BF16 | 0 |
+
+- **Clips:** up to 20 latents (77 frames) for `kv_only` (`castle`, `ancient-egypt`), 21 latents (81 frames) for `first_frame` (`racing`).
+- **Racing:** cache with `--vae-backend taehv --output cache/racing`.
+- **Precision & resume:** `--dtype auto` picks FP16+GradScaler below SM80 (`--dit-runtime native`, `--preset realtime` on 16 GB GPUs), BF16 on SM80+, FP32 on CPU. Keep the same config and total `--steps` when resuming; pass the original scene checkpoint to `export-merged` and `--lora_path`.
+
 ## Offline Rendering
 
 Start with the fast path: TAEHV encoding/decoding, one denoising step, a fixed

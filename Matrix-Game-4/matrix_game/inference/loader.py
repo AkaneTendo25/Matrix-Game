@@ -7,6 +7,23 @@ from matrix_game.scenes import SCENES
 LOG = logging.getLogger(__name__)
 
 
+def apply_lora(model, path, scale=1.0):
+    if path:
+        from matrix_game.training.lora import merge_lora_into_state_dict
+        model.load_state_dict(merge_lora_into_state_dict(model.state_dict(), path, scale))
+    return model
+
+
+def resolve_dtype(device, precision="auto"):
+    import torch
+    if precision == "auto":
+        if device.type != "cuda":
+            return torch.float32
+        return torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+    return {"fp32": torch.float32, "float32": torch.float32, "fp16": torch.float16,
+            "float16": torch.float16, "bf16": torch.bfloat16, "bfloat16": torch.bfloat16}[precision]
+
+
 class ModelComponents:
     def __init__(self, args):
         self.args = args
@@ -23,7 +40,15 @@ class ModelComponents:
         torch.backends.cuda.matmul.allow_tf32 = False
         torch.backends.cudnn.allow_tf32 = False
         self.attention_backend = "fa3" if FLASH_ATTN_3_AVAILABLE else ("fa2" if FLASH_ATTN_2_AVAILABLE else "sdpa")
-        device, dtype = torch.device("cuda"), torch.bfloat16
+        device = torch.device("cuda")
+        dtype = resolve_dtype(device, getattr(self.args, "dtype", "auto"))
+        if dtype != torch.bfloat16 and self.args.dit_runtime != "native":
+            raise ValueError("Select --dit-runtime native for non-BF16 rendering")
+        if dtype == torch.float16 and self.args.prompt_mode != "dynamic":
+            self.prompt = self._encode_fixed_prompt(device, dtype)
+        path, scale = getattr(self.args, "lora_path", None), getattr(self.args, "lora_scale", 1.)
+        if path and self.args.dit_runtime.startswith(("rtx5080", "rtx5070ti")):
+            raise ValueError("Use export-merged for this runtime")
         if self.args.dit_runtime.startswith("rtx5080"):
             # encode the fixed prompt and free T5.
             self.prompt = self._encode_fixed_prompt(device, dtype)
@@ -36,10 +61,13 @@ class ModelComponents:
             self.gen = load_transformer(self.args.checkpoint, sage=self.args.dit_runtime == "rtx5070ti-sage")
         elif self.args.dit_runtime.startswith("rtx5090"):
             from matrix_game.inference.rtx5090 import load_transformer
-            self.gen = load_transformer(self.args.checkpoint, sage=self.args.dit_runtime == "rtx5090-sage")
+            options = dict(lora_path=path, lora_scale=scale) if path else {}
+            self.gen = load_transformer(self.args.checkpoint, sage=self.args.dit_runtime == "rtx5090-sage", **options)
         else:
             self.gen = build_dit(str(self.args.model_dir), str(self.args.checkpoint), is_causal=True,
-                                dtype="bfloat16", timestep_shift=5, ckpt_keys=("generator_ema",)).to(device).eval().requires_grad_(False)
+                                dtype=dtype, timestep_shift=5, ckpt_keys=("generator_ema",))
+            apply_lora(self.gen.model, path, scale)
+            self.gen.to(device).eval().requires_grad_(False)
             from matrix_game.inference.runtime import install_runtime
             if self.args.dit_runtime.startswith("ring"):
                 LOG.warning("Ring/fused runtime changes floating-point reduction order; use native for baseline comparisons")
@@ -79,9 +107,11 @@ class ModelComponents:
         LOG.info("Model config: %s", self.config())
 
     def _text_encoder(self, device, dtype):
+        import torch
         from matrix_game.inference.wrappers import WanTextEncoder
         return WanTextEncoder(t5_checkpoint_path=str(self.args.model_dir / "models_t5_umt5-xxl-enc-bf16.pth"),
-                              tokenizer_path=str(self.args.model_dir / "google/umt5-xxl")).to(device, dtype).eval()
+                              tokenizer_path=str(self.args.model_dir / "google/umt5-xxl"),
+                              low_memory=dtype == torch.float16).to(device, dtype).eval()
 
     def _encode_fixed_prompt(self, device, dtype):
         """Encode `args.prompt` once and release the T5 encoder."""

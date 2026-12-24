@@ -1,0 +1,19 @@
+synthetic:
+  dim: 256
+  ffn_dim: 512
+  num_heads: 4
+  num_layers: 2
+  patch_size: [1, 2, 2]
+  in_dim: 148
+  out_dim: 48
+scene: racing
+preset: realtime
+precision: fp32
+seed: 42
+steps: 15
+save_every: 8
+lr: 0.005
+lora_rank: 8
+lora_alpha: 8.0
+train_patch_emb: true
+output: runs/tiny

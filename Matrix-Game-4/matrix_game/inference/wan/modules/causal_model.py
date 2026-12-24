@@ -277,7 +277,18 @@ class CausalWanSelfAttention(nn.Module):
                     parts_k.append(causal_rope_apply(k[:, a:a + S], grid_sizes, freqs, start_frame=sf).type_as(v))
                 roped_query = torch.cat(parts_q, dim=1)
                 roped_key = torch.cat(parts_k, dim=1)
-            if is_tf:
+            if is_tf and s > 1024 and getattr(self, "packed_sdpa", None) is not None:
+                x = self.packed_sdpa(roped_query, roped_key, v, block_mask)
+            elif is_tf and (not q.is_cuda or q.size(1) <= 1024):
+                # Short packed sequences and CPU runs need no Triton compiler.
+                # Evaluate the same token predicate without the 128-token padding.
+                idx = torch.arange(s, device=q.device)
+                batch = torch.arange(b, device=q.device)[:, None, None, None]
+                mask = block_mask.mask_mod(batch, 0, idx[:, None], idx[None, :])
+                x = torch.nn.functional.scaled_dot_product_attention(
+                    roped_query.transpose(1, 2), roped_key.transpose(1, 2),
+                    v.transpose(1, 2), attn_mask=mask).transpose(1, 2)
+            elif is_tf:
                 padded_length = math.ceil(q.shape[1] / 128) * 128 - q.shape[1]
                 padded_roped_query = torch.cat(
                     [roped_query,
